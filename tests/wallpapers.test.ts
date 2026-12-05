@@ -1,9 +1,14 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCatalogApiResponse,
+  buildCharacterCounts,
   buildDownloadHref,
+  buildStaticFallbackCatalog,
+  extractFolderCharacterName,
   filterAndSearchWallpapers,
   getRelatedCharacters,
+  isDesktopWallpaper,
   isVideoAsset,
   transformCharacterCatalog,
   type CharacterData,
@@ -141,6 +146,154 @@ describe('lib/wallpapers', () => {
       const byCategory = filterAndSearchWallpapers(wallpapers, favs, 'All', 'special');
       assert.equal(byCategory.length, 1);
       assert.equal(byCategory[0].character, 'Cyberpunk');
+    });
+
+    test('supports Mobile Wallpapers filter, mediaType filtering, and sortBy options', () => {
+      const mixedCatalog: CharacterData[] = [
+        {
+          name: 'Desktop',
+          category: 'Special',
+          wallpapers: ['https://res.cloudinary.com/demo/image/upload/desk.jpg'],
+        },
+        {
+          name: 'Frieren',
+          category: 'Anime',
+          wallpapers: [
+            'https://res.cloudinary.com/demo/image/upload/f1.jpg',
+            'https://res.cloudinary.com/demo/video/upload/f-live.mp4',
+          ],
+        },
+        {
+          name: 'Akane Kurokawa',
+          category: 'Anime',
+          wallpapers: ['https://res.cloudinary.com/demo/image/upload/a1.jpg'],
+        },
+      ];
+      const { wallpapers: items } = transformCharacterCatalog(mixedCatalog);
+
+      const mobileOnly = filterAndSearchWallpapers(items, [], 'Mobile Wallpapers', '');
+      assert.equal(mobileOnly.length, 3);
+      assert.ok(mobileOnly.every((w) => !isDesktopWallpaper(w)));
+
+      const videosOnly = filterAndSearchWallpapers(items, [], 'All', '', {
+        mediaType: 'video',
+      });
+      assert.equal(videosOnly.length, 1);
+      assert.equal(videosOnly[0].url, 'https://res.cloudinary.com/demo/video/upload/f-live.mp4');
+
+      const imagesOnly = filterAndSearchWallpapers(items, [], 'All', '', {
+        mediaType: 'image',
+      });
+      assert.equal(imagesOnly.length, 3);
+
+      const titleAsc = filterAndSearchWallpapers(items, [], 'All', '', {
+        sortBy: 'title-asc',
+      });
+      assert.deepEqual(
+        titleAsc.map((w) => w.title),
+        [...titleAsc.map((w) => w.title)].sort((a, b) => a.localeCompare(b))
+      );
+
+      const oldestFirst = filterAndSearchWallpapers(items, [], 'All', '', {
+        sortBy: 'oldest',
+      });
+      assert.equal(oldestFirst[0].id, items[0].id);
+    });
+  });
+
+  describe('buildCharacterCounts & catalog API builders', () => {
+    test('buildCharacterCounts computes per-character totals in one pass', () => {
+      const { wallpapers } = transformCharacterCatalog([
+        {
+          name: 'Frieren',
+          category: 'Anime',
+          wallpapers: [
+            'https://res.cloudinary.com/demo/image/upload/f1.jpg',
+            'https://res.cloudinary.com/demo/image/upload/f2.jpg',
+          ],
+        },
+        {
+          name: 'Elaina',
+          category: 'Anime',
+          wallpapers: ['https://res.cloudinary.com/demo/image/upload/e1.jpg'],
+        },
+      ]);
+
+      const counts = buildCharacterCounts(wallpapers);
+      assert.equal(counts.get('Frieren'), 2);
+      assert.equal(counts.get('Elaina'), 1);
+      assert.equal(counts.get('Unknown'), undefined);
+    });
+
+    test('extractFolderCharacterName resolves public_id and asset_folder variants', () => {
+      assert.equal(
+        extractFolderCharacterName(
+          { public_id: 'wallpapers/Frieren/1', secure_url: 'https://res.cloudinary.com/demo/image/upload/1.jpg' },
+          'wallpapers'
+        ),
+        'Frieren'
+      );
+      assert.equal(
+        extractFolderCharacterName(
+          {
+            public_id: 'moved_asset_1',
+            asset_folder: 'wallpapers/Shiina Mahiru',
+            secure_url: 'https://res.cloudinary.com/demo/image/upload/2.jpg',
+          },
+          'wallpapers'
+        ),
+        'Shiina Mahiru'
+      );
+      assert.equal(
+        extractFolderCharacterName(
+          {
+            public_id: 'pfp_root',
+            asset_folder: 'pfps',
+            secure_url: 'https://res.cloudinary.com/demo/image/upload/p1.png',
+          },
+          'pfps',
+          'General'
+        ),
+        'General'
+      );
+    });
+
+    test('buildCatalogApiResponse merges metadata and buildStaticFallbackCatalog wraps JSON safely', () => {
+      const fallbackMeta: CharacterData[] = [
+        {
+          name: 'Frieren',
+          category: 'Anime',
+          tags: ['Mage', '4K'],
+          wallpapers: ['https://res.cloudinary.com/demo/image/upload/static-f1.jpg'],
+        },
+      ];
+
+      const live = buildCatalogApiResponse(
+        [
+          {
+            public_id: 'wallpapers/Frieren/live1',
+            secure_url: 'https://res.cloudinary.com/demo/image/upload/live-f1.jpg',
+          },
+        ],
+        [
+          {
+            public_id: 'pfps/Alya/1',
+            secure_url: 'https://res.cloudinary.com/demo/image/upload/alya-pfp.png',
+          },
+        ],
+        fallbackMeta
+      );
+
+      assert.equal(live.source, 'cloudinary-live-full');
+      assert.equal(live.total, 2);
+      assert.deepEqual(live.characters[0].tags, ['Mage', '4K']);
+      assert.equal(live.pfps[0].name, 'Alya');
+
+      const fallback = buildStaticFallbackCatalog(fallbackMeta);
+      assert.equal(fallback.source, 'static-fallback');
+      assert.equal(fallback.total, 1);
+      assert.equal(fallback.pfps.length, 0);
+      assert.equal(fallback.characters[0].name, 'Frieren');
     });
   });
 

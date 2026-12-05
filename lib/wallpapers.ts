@@ -22,6 +22,37 @@ export interface CatalogTransformResult {
   specialCollections: string[];
 }
 
+export type WallpaperMediaType = 'all' | 'image' | 'video';
+export type WallpaperSortOrder = 'latest' | 'oldest' | 'title-asc' | 'title-desc';
+
+export interface WallpaperFilterOptions {
+  mediaType?: WallpaperMediaType;
+  sortBy?: WallpaperSortOrder;
+}
+
+export interface CloudinaryAssetResource {
+  public_id: string;
+  secure_url: string;
+  resource_type?: string;
+  asset_folder?: string;
+}
+
+export interface PfpCollection {
+  name: string;
+  icons: string[];
+}
+
+export interface CatalogApiResponse {
+  characters: CharacterData[];
+  pfps: PfpCollection[];
+  source: 'cloudinary-live-full' | 'static-fallback';
+  total: number;
+  debug: {
+    imagesFound: number;
+    pfpsFound: number;
+  };
+}
+
 export const PRIORITY_CHARACTER_NAMES = [
   'Frieren',
   'Violet Evergarden',
@@ -38,6 +69,162 @@ const VIDEO_EXT_REGEX = /\.(mp4|webm|mov)(\?.*)?$/i;
  */
 export function isVideoAsset(url: string): boolean {
   return VIDEO_EXT_REGEX.test(url);
+}
+
+/**
+ * Returns true when a wallpaper item belongs to a desktop / horizontal collection.
+ */
+export function isDesktopWallpaper(
+  item: Pick<WallpaperItem, 'character' | 'title'>
+): boolean {
+  return (
+    item.character.toLowerCase().includes('desktop') ||
+    item.title.toLowerCase().includes('desktop')
+  );
+}
+
+/**
+ * Builds an O(1) lookup map of wallpaper counts keyed by character/collection name.
+ */
+export function buildCharacterCounts(
+  wallpapers: WallpaperItem[]
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const wp of wallpapers) {
+    counts.set(wp.character, (counts.get(wp.character) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Extracts a collection/character folder name from a Cloudinary resource's
+ * public_id or asset_folder under the given root folder.
+ */
+export function extractFolderCharacterName(
+  resource: CloudinaryAssetResource,
+  rootFolder: 'wallpapers' | 'pfps',
+  rootFallbackName?: string
+): string {
+  const pathParts = resource.public_id.split('/');
+  if (pathParts.length >= 2) {
+    return pathParts[1];
+  }
+
+  if (resource.asset_folder) {
+    const folderParts = resource.asset_folder.split('/');
+    if (folderParts.length >= 2 && folderParts[0] === rootFolder) {
+      return folderParts[1];
+    }
+    if (
+      rootFallbackName &&
+      folderParts.length === 1 &&
+      folderParts[0] === rootFolder
+    ) {
+      return rootFallbackName;
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Builds the /api/wallpapers response payload from live Cloudinary resources
+ * merged with static metadata (categories and tags).
+ */
+export function buildCatalogApiResponse(
+  allResources: CloudinaryAssetResource[],
+  pfpsResources: CloudinaryAssetResource[],
+  fallbackCharacters: CharacterData[]
+): CatalogApiResponse {
+  const charactersMap = new Map<string, string[]>();
+  const characterMeta = new Map<string, CharacterData>();
+
+  for (const char of fallbackCharacters) {
+    characterMeta.set(char.name, char);
+  }
+
+  for (const resource of allResources) {
+    const charName = extractFolderCharacterName(resource, 'wallpapers');
+    if (!charName) continue;
+    const existing = charactersMap.get(charName);
+    if (existing) {
+      existing.push(resource.secure_url);
+    } else {
+      charactersMap.set(charName, [resource.secure_url]);
+    }
+  }
+
+  const characters: CharacterData[] = Array.from(charactersMap.entries()).map(
+    ([name, wallpapers]) => {
+      const meta = characterMeta.get(name);
+      return {
+        name,
+        category: meta?.category || 'Anime',
+        tags: meta?.tags || [],
+        wallpapers,
+      };
+    }
+  );
+
+  const pfpsMap = new Map<string, string[]>();
+  for (const resource of pfpsResources) {
+    const charName = extractFolderCharacterName(resource, 'pfps', 'General');
+    if (!charName) continue;
+    const existing = pfpsMap.get(charName);
+    if (existing) {
+      existing.push(resource.secure_url);
+    } else {
+      pfpsMap.set(charName, [resource.secure_url]);
+    }
+  }
+
+  const pfps: PfpCollection[] = Array.from(pfpsMap.entries()).map(
+    ([name, icons]) => ({
+      name,
+      icons,
+    })
+  );
+
+  return {
+    characters,
+    pfps,
+    source: 'cloudinary-live-full',
+    total: allResources.length + pfpsResources.length,
+    debug: {
+      imagesFound: allResources.length,
+      pfpsFound: pfpsResources.length,
+    },
+  };
+}
+
+/**
+ * Builds a resilient static fallback response from bundled wallpapers.json
+ * when Cloudinary credentials are missing or the upstream API fails.
+ */
+export function buildStaticFallbackCatalog(
+  fallbackCharacters: CharacterData[]
+): CatalogApiResponse {
+  const characters = fallbackCharacters.map((c) => ({
+    name: c.name,
+    category: c.category || 'Anime',
+    tags: c.tags || [],
+    wallpapers: [...c.wallpapers],
+  }));
+  const imagesFound = characters.reduce(
+    (sum, c) => sum + c.wallpapers.length,
+    0
+  );
+
+  return {
+    characters,
+    pfps: [],
+    source: 'static-fallback',
+    total: imagesFound,
+    debug: {
+      imagesFound,
+      pfpsFound: 0,
+    },
+  };
 }
 
 /**
@@ -134,22 +321,33 @@ export function transformCharacterCatalog(
 }
 
 /**
- * Filters and searches wallpapers by active collection tab, favorites, and search query.
+ * Filters, searches, and sorts wallpapers by collection tab, favorites,
+ * mobile/desktop orientation, media format, and sort order.
  */
 export function filterAndSearchWallpapers(
   wallpapers: WallpaperItem[],
   favorites: WallpaperItem[],
   filter: string,
-  searchQuery: string
+  searchQuery: string,
+  options: WallpaperFilterOptions = {}
 ): WallpaperItem[] {
+  const { mediaType = 'all', sortBy = 'latest' } = options;
   let filtered: WallpaperItem[];
 
   if (filter === 'All') {
     filtered = [...wallpapers].reverse();
   } else if (filter === 'Favorites') {
-    filtered = favorites;
+    filtered = [...favorites];
+  } else if (filter === 'Mobile Wallpapers') {
+    filtered = wallpapers.filter((w) => !isDesktopWallpaper(w)).reverse();
   } else {
     filtered = wallpapers.filter((w) => w.character === filter).reverse();
+  }
+
+  if (mediaType === 'image') {
+    filtered = filtered.filter((w) => !isVideoAsset(w.url));
+  } else if (mediaType === 'video') {
+    filtered = filtered.filter((w) => isVideoAsset(w.url));
   }
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
@@ -161,6 +359,14 @@ export function filterAndSearchWallpapers(
         w.category.toLowerCase().includes(trimmedQuery) ||
         w.tags?.some((t) => t.toLowerCase().includes(trimmedQuery))
     );
+  }
+
+  if (sortBy === 'oldest') {
+    filtered = [...filtered].reverse();
+  } else if (sortBy === 'title-asc') {
+    filtered = [...filtered].sort((a, b) => a.title.localeCompare(b.title));
+  } else if (sortBy === 'title-desc') {
+    filtered = [...filtered].sort((a, b) => b.title.localeCompare(a.title));
   }
 
   return filtered;

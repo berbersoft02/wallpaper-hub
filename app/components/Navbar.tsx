@@ -105,7 +105,14 @@ export default function Navbar() {
                 <GlowCard glowColor="blue" customSize={true} className="p-1 rounded-lg">
                   <Link
                     href="/#gallery"
-                    onClick={(e) => handleWallpapersClick(e, 'gallery')}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setShowWallpapersDropdown(false);
+                      router.push('/#gallery');
+                      if (pathname === '/') {
+                        document.getElementById('gallery')?.scrollIntoView({ behavior: 'smooth' });
+                      }
+                    }}
                     className="block px-4 py-2 text-md text-white hover:text-neon-cyan hover:bg-black/20 rounded-lg transition-colors"
                   >
                     All Wallpapers
@@ -122,14 +129,13 @@ export default function Navbar() {
                 </GlowCard>
                 <GlowCard glowColor="blue" customSize={true} className="p-1 rounded-lg mt-1">
                   <Link
-                    href="/#gallery"
+                    href="/?filter=Mobile+Wallpapers#gallery"
                     onClick={(e) => {
                       e.preventDefault();
                       setShowWallpapersDropdown(false);
+                      router.push('/?filter=Mobile+Wallpapers#gallery');
                       if (pathname === '/') {
                         document.getElementById('gallery')?.scrollIntoView({ behavior: 'smooth' });
-                      } else {
-                        router.push('/?filter=Mobile+Wallpapers#gallery');
                       }
                     }}
                     className="block px-4 py-2 text-md text-white hover:text-neon-cyan hover:bg-black/20 rounded-lg transition-colors"
@@ -279,8 +285,15 @@ export default function Navbar() {
               Desktop Wallpapers
             </Link>
             <Link
-              href="/#gallery"
-              onClick={(e) => handleWallpapersClick(e, 'gallery')}
+              href="/?filter=Mobile+Wallpapers#gallery"
+              onClick={(e) => {
+                e.preventDefault();
+                setShowMobileMenu(false);
+                router.push('/?filter=Mobile+Wallpapers#gallery');
+                if (pathname === '/') {
+                  document.getElementById('gallery')?.scrollIntoView({ behavior: 'smooth' });
+                }
+              }}
               className="font-pixel text-2xl text-white hover:text-neon-pink transition-all hover:underline decoration-wavy underline-offset-4"
             >
               Mobile Wallpapers

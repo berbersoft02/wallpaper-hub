@@ -1,6 +1,6 @@
 "use client";
 
-import { Heart, X, Terminal, Star } from "lucide-react";
+import { Heart, X, Terminal, Star, Film, Image as ImageIcon, ArrowUpDown, Smartphone } from "lucide-react";
 import Image from "next/image";
 import { useState, useEffect, useCallback, Suspense, useMemo } from "react";
 import { GlowCard } from "./ui/spotlight-card";
@@ -12,11 +12,15 @@ import RecommendationButton from "./RecommendationButton";
 import DownloadModal from "./DownloadModal";
 import { useHome } from "./HomeClient";
 import {
+  buildCharacterCounts,
   buildDownloadHref,
   filterAndSearchWallpapers,
+  isDesktopWallpaper,
   isVideoAsset,
   transformCharacterCatalog,
   type WallpaperItem,
+  type WallpaperMediaType,
+  type WallpaperSortOrder,
 } from "@/lib/wallpapers";
 
 interface CloudinaryLoaderProps {
@@ -89,9 +93,11 @@ function GalleryContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [filter, setFilter] = useState("All");
+  const filter = searchParams.get('filter') || "All";
+  const selectedImageId = searchParams.get('image');
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedImageIndex, setSelectedImageIndex] = useState<number | null>(null);
+  const [mediaType, setMediaType] = useState<WallpaperMediaType>("all");
+  const [sortBy, setSortBy] = useState<WallpaperSortOrder>("latest");
   const [wallpapers, setWallpapers] = useState<WallpaperItem[]>([]);
   const [characters, setCharacters] = useState<string[]>([]);
   const [specialCollections, setSpecialCollections] = useState<string[]>([]);
@@ -103,10 +109,20 @@ function GalleryContent() {
 
   const { favorites, toggleFavorite, isFavorite } = useFavorites<WallpaperItem>("wallpapers-favs");
 
-  useEffect(() => {
-    const filterParam = searchParams.get('filter');
-    if (filterParam) setFilter(filterParam);
-  }, [searchParams]);
+  const updateUrlParams = useCallback(
+    (mutate: (params: URLSearchParams) => void, mode: 'push' | 'replace' = 'replace') => {
+      const params = new URLSearchParams(searchParams.toString());
+      mutate(params);
+      const query = params.toString();
+      const target = query ? `${pathname}?${query}` : pathname;
+      if (mode === 'push') {
+        router.push(target, { scroll: false });
+      } else {
+        router.replace(target, { scroll: false });
+      }
+    },
+    [searchParams, router, pathname]
+  );
 
   const loadWallpapers = useCallback(async () => {
     setLoading(true);
@@ -134,34 +150,68 @@ function GalleryContent() {
     loadWallpapers();
   }, [loadWallpapers]);
 
-  const everything = useMemo(() => [...wallpapers].reverse(), [wallpapers]);
-
-  const filteredItems = useMemo(
-    () => filterAndSearchWallpapers(wallpapers, favorites, filter, searchQuery),
-    [wallpapers, favorites, filter, searchQuery]
+  const characterCounts = useMemo(
+    () => buildCharacterCounts(wallpapers),
+    [wallpapers]
   );
 
-  const finalDisplay = useMemo(() => filteredItems.slice(0, displayCount), [filteredItems, displayCount]);
+  const mobileCount = useMemo(
+    () => wallpapers.filter((w) => !isDesktopWallpaper(w)).length,
+    [wallpapers]
+  );
 
-  const getCount = useCallback((name: string) => wallpapers.filter(w => w.character === name).length, [wallpapers]);
+  const filteredItems = useMemo(
+    () =>
+      filterAndSearchWallpapers(wallpapers, favorites, filter, searchQuery, {
+        mediaType,
+        sortBy,
+      }),
+    [wallpapers, favorites, filter, searchQuery, mediaType, sortBy]
+  );
 
-  useEffect(() => {
-    const imageParam = searchParams.get('image');
-    if (imageParam) {
-      const index = filteredItems.findIndex(w => w.id === imageParam);
-      if (index !== -1) {
-        setSelectedImageIndex(index);
-      }
-    } else {
-      setSelectedImageIndex(null);
-    }
-  }, [searchParams, filteredItems]);
+  const finalDisplay = useMemo(
+    () => filteredItems.slice(0, displayCount),
+    [filteredItems, displayCount]
+  );
 
-  const handleFilterChange = useCallback((newFilter: string) => {
-    setFilter(newFilter);
+  const getCount = useCallback(
+    (name: string) => characterCounts.get(name) ?? 0,
+    [characterCounts]
+  );
+
+  const selectedImageIndex = useMemo(() => {
+    if (!selectedImageId) return null;
+    const index = filteredItems.findIndex((w) => w.id === selectedImageId);
+    return index !== -1 ? index : null;
+  }, [selectedImageId, filteredItems]);
+
+  const handleFilterChange = useCallback(
+    (newFilter: string) => {
+      setDisplayCount(12);
+      playSound('click');
+      updateUrlParams((params) => {
+        params.delete('image');
+        if (newFilter === 'All') {
+          params.delete('filter');
+        } else {
+          params.set('filter', newFilter);
+        }
+      });
+    },
+    [playSound, updateUrlParams]
+  );
+
+  const handleResetAllFilters = useCallback(() => {
+    setSearchQuery("");
+    setMediaType("all");
+    setSortBy("latest");
     setDisplayCount(12);
     playSound('click');
-  }, [playSound]);
+    updateUrlParams((params) => {
+      params.delete('filter');
+      params.delete('image');
+    });
+  }, [playSound, updateUrlParams]);
 
   const handleLoadMore = useCallback(() => {
     setDisplayCount(prev => prev + 24);
@@ -175,10 +225,36 @@ function GalleryContent() {
   }, [playSound]);
 
   const handleCloseLightbox = useCallback(() => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.delete('image');
-    router.push(`${pathname}?${params.toString()}`, { scroll: false });
-  }, [searchParams, router, pathname]);
+    updateUrlParams((params) => {
+      params.delete('image');
+    }, 'replace');
+  }, [updateUrlParams]);
+
+  const handlePrevLightbox = useCallback(() => {
+    if (selectedImageIndex === null || filteredItems.length === 0) return;
+    const prevIndex =
+      selectedImageIndex > 0 ? selectedImageIndex - 1 : filteredItems.length - 1;
+    const prevItem = filteredItems[prevIndex];
+    if (prevItem) {
+      updateUrlParams((params) => {
+        params.set('image', prevItem.id);
+      }, 'replace');
+      playSound('click');
+    }
+  }, [selectedImageIndex, filteredItems, updateUrlParams, playSound]);
+
+  const handleNextLightbox = useCallback(() => {
+    if (selectedImageIndex === null || filteredItems.length === 0) return;
+    const nextIndex =
+      selectedImageIndex < filteredItems.length - 1 ? selectedImageIndex + 1 : 0;
+    const nextItem = filteredItems[nextIndex];
+    if (nextItem) {
+      updateUrlParams((params) => {
+        params.set('image', nextItem.id);
+      }, 'replace');
+      playSound('click');
+    }
+  }, [selectedImageIndex, filteredItems, updateUrlParams, playSound]);
 
   const triggerDownload = (url: string, title: string) => {
     const { href, filename } = buildDownloadHref(url, title);
@@ -208,20 +284,34 @@ function GalleryContent() {
           <h2 className="font-pixel text-4xl md:text-5xl text-center mb-12 text-neon-cyan animate-glow-cyan">
             <span className="text-white">LATEST</span> DROPS
           </h2>
-          <div className="flex flex-col items-center gap-8 mb-16">
+          <div className="flex flex-col items-center gap-8 mb-12">
             <div className="w-full max-w-2xl relative group">
               <div className="absolute -inset-1 bg-gradient-to-r from-neon-pink via-neon-cyan to-neon-purple rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000"></div>
               <div className="relative flex items-center bg-black/80 border border-gray-700 rounded-xl px-4 py-3 focus-within:ring-neon-cyan ring-1 ring-white/10 transition-all">
                 <Terminal className="text-neon-cyan mr-3 animate-pulse" size={24} />
-                <input type="text" placeholder="search: character, tag..." value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setDisplayCount(12); }} className="w-full bg-transparent text-white font-mono focus:outline-none" />
-                {searchQuery && <button onClick={() => { setSearchQuery(""); setDisplayCount(12); playSound('click'); }}><X size={20} className="text-gray-400 hover:text-neon-pink" /></button>}
+                <input
+                  type="text"
+                  aria-label="Search wallpapers by character, tag, or category"
+                  placeholder="search: character, tag..."
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setDisplayCount(12); }}
+                  className="w-full bg-transparent text-white font-mono focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    onClick={() => { setSearchQuery(""); setDisplayCount(12); playSound('click'); }}
+                    aria-label="Clear search query"
+                  >
+                    <X size={20} className="text-gray-400 hover:text-neon-pink" />
+                  </button>
+                )}
               </div>
             </div>
             <RecommendationButton onClick={onRecommendClick} />
           </div>
 
           {specialCollections.length > 0 && (
-            <div className="w-full max-w-6xl mt-4 mb-4">
+            <div className="w-full max-w-6xl mx-auto mt-4 mb-4">
               <h3 className="text-neon-cyan font-pixel text-xl mb-6 text-center tracking-widest">FEATURED COLLECTIONS</h3>
               <div className="flex flex-wrap justify-center gap-4">
                   {specialCollections.map((char) => (
@@ -239,7 +329,7 @@ function GalleryContent() {
             </div>
           )}
 
-          <div className="w-full max-w-6xl">
+          <div className="w-full max-w-6xl mx-auto mb-10">
             <h3 className="text-neon-pink font-pixel text-lg mb-6 text-center tracking-widest opacity-70 uppercase">Anime ARCHIVE</h3>
             <div className="flex flex-wrap justify-center gap-3">
               <button 
@@ -248,7 +338,15 @@ function GalleryContent() {
                 aria-pressed={filter === "All"}
                 className={`px-6 py-2 rounded-full font-pixel text-sm transition-all border ${filter === "All" ? "bg-neon-pink border-neon-pink text-white" : "bg-dark-bg/50 border-gray-700 text-gray-400"}`}
               >
-                ALL <span className="ml-2 opacity-50">{everything.length}</span>
+                ALL <span className="ml-2 opacity-50">{wallpapers.length}</span>
+              </button>
+              <button
+                onMouseEnter={() => playSound('hover')}
+                onClick={() => handleFilterChange("Mobile Wallpapers")}
+                aria-pressed={filter === "Mobile Wallpapers"}
+                className={`px-5 py-2 rounded-full font-pixel text-sm transition-all border flex items-center gap-2 ${filter === "Mobile Wallpapers" ? "bg-neon-cyan border-neon-cyan text-dark-bg" : "bg-dark-bg/50 border-gray-700 text-gray-300 hover:border-neon-cyan/50"}`}
+              >
+                <Smartphone size={15} /> MOBILE <span className="opacity-60">{mobileCount}</span>
               </button>
               {favorites.length > 0 && (
                 <button 
@@ -273,6 +371,62 @@ function GalleryContent() {
               ))}
             </div>
           </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mb-10 pb-4 border-b border-white/10">
+            <div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="Filter by media format">
+              {(
+                [
+                  { value: 'all', label: 'All Formats', icon: null },
+                  { value: 'image', label: 'Static 4K', icon: ImageIcon },
+                  { value: 'video', label: 'Live Video', icon: Film },
+                ] as const
+              ).map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => {
+                    setMediaType(value);
+                    setDisplayCount(12);
+                    playSound('click');
+                  }}
+                  aria-pressed={mediaType === value}
+                  className={`px-4 py-1.5 rounded-lg font-pixel text-xs transition-all border flex items-center gap-1.5 ${
+                    mediaType === value
+                      ? "bg-neon-cyan/20 border-neon-cyan text-neon-cyan"
+                      : "bg-black/40 border-gray-800 text-gray-400 hover:text-white hover:border-gray-600"
+                  }`}
+                >
+                  {Icon && <Icon size={14} />}
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-4">
+              <span className="text-xs font-mono text-gray-400">
+                {filteredItems.length} {filteredItems.length === 1 ? 'result' : 'results'}
+              </span>
+              <div className="relative flex items-center">
+                <ArrowUpDown size={14} className="text-neon-pink absolute left-3 pointer-events-none" />
+                <label htmlFor="gallery-sort" className="sr-only">Sort wallpapers</label>
+                <select
+                  id="gallery-sort"
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value as WallpaperSortOrder);
+                    setDisplayCount(12);
+                    playSound('click');
+                  }}
+                  className="bg-black/60 border border-gray-700 rounded-lg pl-8 pr-4 py-1.5 text-xs font-pixel text-white focus:border-neon-cyan focus:outline-none cursor-pointer"
+                >
+                  <option value="latest">Latest Drops</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="title-asc">Title (A–Z)</option>
+                  <option value="title-desc">Title (Z–A)</option>
+                </select>
+              </div>
+            </div>
+          </div>
           
           {loading ? (
             <div className="text-center py-20 font-pixel text-neon-cyan animate-pulse">Loading Archive...</div>
@@ -287,8 +441,20 @@ function GalleryContent() {
                 RETRY CONNECTION
               </button>
             </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="text-center py-20 space-y-6 border border-gray-800/80 rounded-2xl bg-black/30">
+              <p className="font-pixel text-neon-cyan text-2xl">NO MATCHES FOUND</p>
+              <p className="font-body text-gray-400 max-w-md mx-auto">
+                No wallpapers match the current filter, format, or search query.
+              </p>
+              <button
+                onClick={handleResetAllFilters}
+                className="font-pixel px-8 py-3 border-2 border-neon-cyan text-neon-cyan hover:bg-neon-cyan hover:text-black transition-all rounded-lg"
+              >
+                RESET FILTERS
+              </button>
+            </div>
           ) : (
-
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
               {finalDisplay.map((wp, index) => {
                 const isFirst = index === 0;
@@ -297,8 +463,7 @@ function GalleryContent() {
                   return 'blue';
                 };
 
-                const isDesktop = wp.character.toLowerCase().includes("desktop") ||
-                                 wp.title.toLowerCase().includes("desktop");
+                const isDesktop = isDesktopWallpaper(wp);
 
                 return (
                   <GlowCard 
@@ -307,9 +472,9 @@ function GalleryContent() {
                     customSize={true}
                     className="group relative bg-card-bg/40 border-gray-800 rounded-lg overflow-hidden transition-all duration-500 hover:border-neon-pink/50 cursor-pointer" 
                     onClick={() => {
-                      const params = new URLSearchParams(searchParams.toString());
-                      params.set('image', wp.id);
-                      router.push(`${pathname}?${params.toString()}`, { scroll: false });
+                      updateUrlParams((params) => {
+                        params.set('image', wp.id);
+                      }, 'push');
                     }}
                   >
                     <div className={`${isDesktop ? "aspect-video" : "aspect-[9/16]"} relative overflow-hidden rounded-t-lg`}>
@@ -354,8 +519,8 @@ function GalleryContent() {
           titles={filteredItems.map(w => w.title)} 
           selectedIndex={selectedImageIndex} 
           onClose={handleCloseLightbox} 
-          onPrev={() => { setSelectedImageIndex(prev => prev! > 0 ? prev! - 1 : filteredItems.length - 1); playSound('click'); }} 
-          onNext={() => { setSelectedImageIndex(prev => prev! < filteredItems.length - 1 ? prev! + 1 : 0); playSound('click'); }} 
+          onPrev={handlePrevLightbox} 
+          onNext={handleNextLightbox} 
           onDownload={handleDownloadClick} 
         />
       )}
