@@ -25,26 +25,32 @@ export default function IconsPFPs() {
   const [displayCount, setDisplayCount] = useState(12);
   const [pfpsByChar, setPfpsByChar] = useState<PFPCharacter[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   const { playSound } = useCyberSound();
   
   const { favorites, toggleFavorite, isFavorite } = useFavorites<IconItem>("pfps-favs");
 
-  useEffect(() => {
-    const fetchPfps = async () => {
-      try {
-        const res = await fetch('/api/wallpapers');
-        const data = await res.json();
-        if (data.pfps) {
-          setPfpsByChar(data.pfps);
-        }
-      } catch (err) {
-        console.error("Failed to fetch PFPs:", err);
-      } finally {
-        setLoading(false);
+  const fetchPfps = useCallback(async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      const res = await fetch('/api/wallpapers');
+      if (!res.ok) throw new Error(`API returned ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data.pfps)) {
+        setPfpsByChar(data.pfps);
       }
-    };
-    fetchPfps();
+    } catch (err) {
+      console.error("Failed to fetch PFPs:", err);
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchPfps();
+  }, [fetchPfps]);
 
   const allIcons = useMemo(() => {
     const list: IconItem[] = [];
@@ -96,6 +102,23 @@ export default function IconsPFPs() {
       <div className="py-20 text-center font-pixel text-neon-purple animate-pulse">
         Accessing Avatar Database...
       </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <section id="icons" className="py-24 px-4 md:px-12 bg-dark-bg/30 relative overflow-hidden border-t border-gray-800">
+        <div className="max-w-3xl mx-auto text-center space-y-6">
+          <p className="font-pixel text-neon-pink text-2xl">AVATAR LINK INTERRUPTED</p>
+          <p className="font-body text-gray-400">Failed to load the avatar database. Please try again.</p>
+          <button
+            onClick={fetchPfps}
+            className="font-pixel px-8 py-3 border-2 border-neon-purple text-neon-purple hover:bg-neon-purple hover:text-white transition-all rounded-lg"
+          >
+            RETRY CONNECTION
+          </button>
+        </div>
+      </section>
     );
   }
 
