@@ -14,10 +14,14 @@ import { useHome } from "./HomeClient";
 import {
   buildCharacterCounts,
   buildDownloadHref,
+  buildGallerySearchParams,
   filterAndSearchWallpapers,
+  hasActiveGalleryFilters,
   isDesktopWallpaper,
   isVideoAsset,
+  parseGalleryQueryState,
   transformCharacterCatalog,
+  type GalleryQueryPatch,
   type WallpaperItem,
   type WallpaperMediaType,
   type WallpaperSortOrder,
@@ -93,11 +97,23 @@ function GalleryContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const filter = searchParams.get('filter') || "All";
-  const selectedImageId = searchParams.get('image');
-  const [searchQuery, setSearchQuery] = useState("");
-  const [mediaType, setMediaType] = useState<WallpaperMediaType>("all");
-  const [sortBy, setSortBy] = useState<WallpaperSortOrder>("latest");
+  const queryState = useMemo(
+    () => parseGalleryQueryState(searchParams),
+    [searchParams]
+  );
+  const {
+    filter,
+    searchQuery: urlSearchQuery,
+    mediaType,
+    sortBy,
+    imageId: selectedImageId,
+  } = queryState;
+  const [searchInput, setSearchInput] = useState(urlSearchQuery);
+  const [prevUrlSearchQuery, setPrevUrlSearchQuery] = useState(urlSearchQuery);
+  if (urlSearchQuery !== prevUrlSearchQuery) {
+    setPrevUrlSearchQuery(urlSearchQuery);
+    setSearchInput(urlSearchQuery);
+  }
   const [wallpapers, setWallpapers] = useState<WallpaperItem[]>([]);
   const [characters, setCharacters] = useState<string[]>([]);
   const [specialCollections, setSpecialCollections] = useState<string[]>([]);
@@ -109,11 +125,10 @@ function GalleryContent() {
 
   const { favorites, toggleFavorite, isFavorite } = useFavorites<WallpaperItem>("wallpapers-favs");
 
-  const updateUrlParams = useCallback(
-    (mutate: (params: URLSearchParams) => void, mode: 'push' | 'replace' = 'replace') => {
-      const params = new URLSearchParams(searchParams.toString());
-      mutate(params);
-      const query = params.toString();
+  const updateGalleryUrl = useCallback(
+    (patch: GalleryQueryPatch, mode: 'push' | 'replace' = 'replace') => {
+      const nextParams = buildGallerySearchParams(searchParams, patch);
+      const query = nextParams.toString();
       const target = query ? `${pathname}?${query}` : pathname;
       if (mode === 'push') {
         router.push(target, { scroll: false });
@@ -123,6 +138,14 @@ function GalleryContent() {
     },
     [searchParams, router, pathname]
   );
+
+  useEffect(() => {
+    if (searchInput === urlSearchQuery) return;
+    const timer = setTimeout(() => {
+      updateGalleryUrl({ q: searchInput }, 'replace');
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput, urlSearchQuery, updateGalleryUrl]);
 
   const loadWallpapers = useCallback(async () => {
     setLoading(true);
@@ -162,11 +185,22 @@ function GalleryContent() {
 
   const filteredItems = useMemo(
     () =>
-      filterAndSearchWallpapers(wallpapers, favorites, filter, searchQuery, {
+      filterAndSearchWallpapers(wallpapers, favorites, filter, searchInput, {
         mediaType,
         sortBy,
       }),
-    [wallpapers, favorites, filter, searchQuery, mediaType, sortBy]
+    [wallpapers, favorites, filter, searchInput, mediaType, sortBy]
+  );
+
+  const filtersActive = useMemo(
+    () =>
+      hasActiveGalleryFilters({
+        filter,
+        searchQuery: searchInput,
+        mediaType,
+        sortBy,
+      }),
+    [filter, searchInput, mediaType, sortBy]
   );
 
   const finalDisplay = useMemo(
@@ -189,29 +223,23 @@ function GalleryContent() {
     (newFilter: string) => {
       setDisplayCount(12);
       playSound('click');
-      updateUrlParams((params) => {
-        params.delete('image');
-        if (newFilter === 'All') {
-          params.delete('filter');
-        } else {
-          params.set('filter', newFilter);
-        }
-      });
+      updateGalleryUrl({ filter: newFilter, image: null });
     },
-    [playSound, updateUrlParams]
+    [playSound, updateGalleryUrl]
   );
 
   const handleResetAllFilters = useCallback(() => {
-    setSearchQuery("");
-    setMediaType("all");
-    setSortBy("latest");
+    setSearchInput("");
     setDisplayCount(12);
     playSound('click');
-    updateUrlParams((params) => {
-      params.delete('filter');
-      params.delete('image');
+    updateGalleryUrl({
+      filter: 'All',
+      q: '',
+      media: 'all',
+      sort: 'latest',
+      image: null,
     });
-  }, [playSound, updateUrlParams]);
+  }, [playSound, updateGalleryUrl]);
 
   const handleLoadMore = useCallback(() => {
     setDisplayCount(prev => prev + 24);
@@ -225,10 +253,8 @@ function GalleryContent() {
   }, [playSound]);
 
   const handleCloseLightbox = useCallback(() => {
-    updateUrlParams((params) => {
-      params.delete('image');
-    }, 'replace');
-  }, [updateUrlParams]);
+    updateGalleryUrl({ image: null }, 'replace');
+  }, [updateGalleryUrl]);
 
   const handlePrevLightbox = useCallback(() => {
     if (selectedImageIndex === null || filteredItems.length === 0) return;
@@ -236,12 +262,10 @@ function GalleryContent() {
       selectedImageIndex > 0 ? selectedImageIndex - 1 : filteredItems.length - 1;
     const prevItem = filteredItems[prevIndex];
     if (prevItem) {
-      updateUrlParams((params) => {
-        params.set('image', prevItem.id);
-      }, 'replace');
+      updateGalleryUrl({ image: prevItem.id }, 'replace');
       playSound('click');
     }
-  }, [selectedImageIndex, filteredItems, updateUrlParams, playSound]);
+  }, [selectedImageIndex, filteredItems, updateGalleryUrl, playSound]);
 
   const handleNextLightbox = useCallback(() => {
     if (selectedImageIndex === null || filteredItems.length === 0) return;
@@ -249,12 +273,10 @@ function GalleryContent() {
       selectedImageIndex < filteredItems.length - 1 ? selectedImageIndex + 1 : 0;
     const nextItem = filteredItems[nextIndex];
     if (nextItem) {
-      updateUrlParams((params) => {
-        params.set('image', nextItem.id);
-      }, 'replace');
+      updateGalleryUrl({ image: nextItem.id }, 'replace');
       playSound('click');
     }
-  }, [selectedImageIndex, filteredItems, updateUrlParams, playSound]);
+  }, [selectedImageIndex, filteredItems, updateGalleryUrl, playSound]);
 
   const triggerDownload = (url: string, title: string) => {
     const { href, filename } = buildDownloadHref(url, title);
@@ -293,13 +315,18 @@ function GalleryContent() {
                   type="text"
                   aria-label="Search wallpapers by character, tag, or category"
                   placeholder="search: character, tag..."
-                  value={searchQuery}
-                  onChange={(e) => { setSearchQuery(e.target.value); setDisplayCount(12); }}
+                  value={searchInput}
+                  onChange={(e) => { setSearchInput(e.target.value); setDisplayCount(12); }}
                   className="w-full bg-transparent text-white font-mono focus:outline-none"
                 />
-                {searchQuery && (
+                {searchInput && (
                   <button
-                    onClick={() => { setSearchQuery(""); setDisplayCount(12); playSound('click'); }}
+                    onClick={() => {
+                      setSearchInput("");
+                      setDisplayCount(12);
+                      playSound('click');
+                      updateGalleryUrl({ q: '' }, 'replace');
+                    }}
                     aria-label="Clear search query"
                   >
                     <X size={20} className="text-gray-400 hover:text-neon-pink" />
@@ -385,9 +412,9 @@ function GalleryContent() {
                   key={value}
                   type="button"
                   onClick={() => {
-                    setMediaType(value);
                     setDisplayCount(12);
                     playSound('click');
+                    updateGalleryUrl({ media: value, image: null }, 'replace');
                   }}
                   aria-pressed={mediaType === value}
                   className={`px-4 py-1.5 rounded-lg font-pixel text-xs transition-all border flex items-center gap-1.5 ${
@@ -403,6 +430,15 @@ function GalleryContent() {
             </div>
 
             <div className="flex items-center gap-4">
+              {filtersActive && (
+                <button
+                  type="button"
+                  onClick={handleResetAllFilters}
+                  className="text-xs font-pixel text-neon-pink hover:text-white transition-colors"
+                >
+                  RESET
+                </button>
+              )}
               <span className="text-xs font-mono text-gray-400">
                 {filteredItems.length} {filteredItems.length === 1 ? 'result' : 'results'}
               </span>
@@ -413,9 +449,12 @@ function GalleryContent() {
                   id="gallery-sort"
                   value={sortBy}
                   onChange={(e) => {
-                    setSortBy(e.target.value as WallpaperSortOrder);
                     setDisplayCount(12);
                     playSound('click');
+                    updateGalleryUrl(
+                      { sort: e.target.value as WallpaperSortOrder, image: null },
+                      'replace'
+                    );
                   }}
                   className="bg-black/60 border border-gray-700 rounded-lg pl-8 pr-4 py-1.5 text-xs font-pixel text-white focus:border-neon-cyan focus:outline-none cursor-pointer"
                 >
@@ -472,9 +511,7 @@ function GalleryContent() {
                     customSize={true}
                     className="group relative bg-card-bg/40 border-gray-800 rounded-lg overflow-hidden transition-all duration-500 hover:border-neon-pink/50 cursor-pointer" 
                     onClick={() => {
-                      updateUrlParams((params) => {
-                        params.set('image', wp.id);
-                      }, 'push');
+                      updateGalleryUrl({ image: wp.id }, 'push');
                     }}
                   >
                     <div className={`${isDesktop ? "aspect-video" : "aspect-[9/16]"} relative overflow-hidden rounded-t-lg`}>

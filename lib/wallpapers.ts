@@ -30,6 +30,30 @@ export interface WallpaperFilterOptions {
   sortBy?: WallpaperSortOrder;
 }
 
+export interface GalleryQueryState {
+  filter: string;
+  searchQuery: string;
+  mediaType: WallpaperMediaType;
+  sortBy: WallpaperSortOrder;
+  imageId: string | null;
+}
+
+export interface GalleryQueryPatch {
+  filter?: string;
+  q?: string;
+  media?: WallpaperMediaType;
+  sort?: WallpaperSortOrder;
+  image?: string | null;
+}
+
+const VALID_MEDIA_TYPES = new Set<WallpaperMediaType>(['all', 'image', 'video']);
+const VALID_SORT_ORDERS = new Set<WallpaperSortOrder>([
+  'latest',
+  'oldest',
+  'title-asc',
+  'title-desc',
+]);
+
 export interface CloudinaryAssetResource {
   public_id: string;
   secure_url: string;
@@ -425,4 +449,93 @@ export function buildDownloadHref(
     filename,
     href: `/api/download?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(filename)}`,
   };
+}
+
+/**
+ * Parses and validates gallery filter/search/sort/lightbox parameters from URLSearchParams.
+ */
+export function parseGalleryQueryState(
+  params: Pick<URLSearchParams, 'get'>
+): GalleryQueryState {
+  const rawFilter = params.get('filter')?.trim();
+  const rawMedia = params.get('media')?.trim() as WallpaperMediaType | undefined;
+  const rawSort = params.get('sort')?.trim() as WallpaperSortOrder | undefined;
+  const rawImage = params.get('image')?.trim();
+
+  return {
+    filter: rawFilter || 'All',
+    searchQuery: params.get('q') ?? '',
+    mediaType: rawMedia && VALID_MEDIA_TYPES.has(rawMedia) ? rawMedia : 'all',
+    sortBy: rawSort && VALID_SORT_ORDERS.has(rawSort) ? rawSort : 'latest',
+    imageId: rawImage || null,
+  };
+}
+
+/**
+ * Builds updated URLSearchParams for gallery state, omitting default values to keep URLs clean.
+ */
+export function buildGallerySearchParams(
+  currentParams: Pick<URLSearchParams, 'toString'>,
+  patch: GalleryQueryPatch
+): URLSearchParams {
+  const next = new URLSearchParams(currentParams.toString());
+
+  if ('filter' in patch) {
+    const cleanFilter = patch.filter?.trim();
+    if (!cleanFilter || cleanFilter === 'All') {
+      next.delete('filter');
+    } else {
+      next.set('filter', cleanFilter);
+    }
+  }
+
+  if ('q' in patch) {
+    const rawQuery = patch.q ?? '';
+    if (rawQuery.trim() === '') {
+      next.delete('q');
+    } else {
+      next.set('q', rawQuery);
+    }
+  }
+
+  if ('media' in patch) {
+    if (!patch.media || patch.media === 'all' || !VALID_MEDIA_TYPES.has(patch.media)) {
+      next.delete('media');
+    } else {
+      next.set('media', patch.media);
+    }
+  }
+
+  if ('sort' in patch) {
+    if (!patch.sort || patch.sort === 'latest' || !VALID_SORT_ORDERS.has(patch.sort)) {
+      next.delete('sort');
+    } else {
+      next.set('sort', patch.sort);
+    }
+  }
+
+  if ('image' in patch) {
+    const cleanImage = patch.image?.trim();
+    if (!cleanImage) {
+      next.delete('image');
+    } else {
+      next.set('image', cleanImage);
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Returns true when any non-default gallery filter, search query, media type, or sort order is active.
+ */
+export function hasActiveGalleryFilters(
+  state: Pick<GalleryQueryState, 'filter' | 'searchQuery' | 'mediaType' | 'sortBy'>
+): boolean {
+  return (
+    state.filter !== 'All' ||
+    state.searchQuery.trim() !== '' ||
+    state.mediaType !== 'all' ||
+    state.sortBy !== 'latest'
+  );
 }

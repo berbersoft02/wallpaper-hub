@@ -4,6 +4,7 @@ import { X, Download, ChevronLeft, ChevronRight, Smartphone, Image as ImageIcon,
 import { useEffect, useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
+import { isVideoAsset } from "@/lib/wallpapers";
 
 interface LightboxProps {
   images: string[];
@@ -59,7 +60,7 @@ export default function Lightbox({
 
   const currentUrl = images[selectedIndex];
   const currentTitle = titles[selectedIndex];
-  const isVideo = currentUrl?.match(/\.(mp4|webm|mov)/i);
+  const isVideo = currentUrl ? isVideoAsset(currentUrl) : false;
 
   const handleZoomIn = () => setScale(prev => Math.min(prev + 0.5, 4));
   const handleZoomOut = () => setScale(prev => Math.max(prev - 0.5, 1));
