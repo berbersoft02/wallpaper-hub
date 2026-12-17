@@ -4,12 +4,15 @@ import {
   buildCatalogApiResponse,
   buildCharacterCounts,
   buildDownloadHref,
+  buildGallerySearchParams,
   buildStaticFallbackCatalog,
   extractFolderCharacterName,
   filterAndSearchWallpapers,
   getRelatedCharacters,
+  hasActiveGalleryFilters,
   isDesktopWallpaper,
   isVideoAsset,
+  parseGalleryQueryState,
   transformCharacterCatalog,
   type CharacterData,
 } from '../lib/wallpapers';
@@ -347,6 +350,94 @@ describe('lib/wallpapers', () => {
         'png'
       );
       assert.equal(pfp.filename, 'alya_pfp_2.png');
+    });
+  });
+
+  describe('gallery URL state helpers', () => {
+    test('parseGalleryQueryState parses valid params and falls back safely on invalid values', () => {
+      const valid = parseGalleryQueryState(
+        new URLSearchParams('filter=Frieren&q=4k&media=video&sort=title-asc&image=Frieren-0')
+      );
+      assert.deepEqual(valid, {
+        filter: 'Frieren',
+        searchQuery: '4k',
+        mediaType: 'video',
+        sortBy: 'title-asc',
+        imageId: 'Frieren-0',
+      });
+
+      const invalid = parseGalleryQueryState(
+        new URLSearchParams('filter=%20%20&media=audio&sort=random&image=')
+      );
+      assert.deepEqual(invalid, {
+        filter: 'All',
+        searchQuery: '',
+        mediaType: 'all',
+        sortBy: 'latest',
+        imageId: null,
+      });
+    });
+
+    test('buildGallerySearchParams omits defaults and preserves unrelated params', () => {
+      const initial = new URLSearchParams('utm_source=x&filter=Frieren&q=4k&media=video&sort=oldest&image=Frieren-1');
+      const cleared = buildGallerySearchParams(initial, {
+        filter: 'All',
+        q: '   ',
+        media: 'all',
+        sort: 'latest',
+        image: null,
+      });
+      assert.equal(cleared.toString(), 'utm_source=x');
+
+      const updated = buildGallerySearchParams(new URLSearchParams('utm_source=x'), {
+        filter: 'Mobile Wallpapers',
+        q: 'cyber',
+        media: 'image',
+        sort: 'title-desc',
+      });
+      assert.equal(
+        updated.toString(),
+        'utm_source=x&filter=Mobile+Wallpapers&q=cyber&media=image&sort=title-desc'
+      );
+    });
+
+    test('hasActiveGalleryFilters detects non-default states', () => {
+      assert.equal(
+        hasActiveGalleryFilters({
+          filter: 'All',
+          searchQuery: '  ',
+          mediaType: 'all',
+          sortBy: 'latest',
+        }),
+        false
+      );
+      assert.equal(
+        hasActiveGalleryFilters({
+          filter: 'All',
+          searchQuery: 'frieren',
+          mediaType: 'all',
+          sortBy: 'latest',
+        }),
+        true
+      );
+      assert.equal(
+        hasActiveGalleryFilters({
+          filter: 'All',
+          searchQuery: '',
+          mediaType: 'video',
+          sortBy: 'latest',
+        }),
+        true
+      );
+      assert.equal(
+        hasActiveGalleryFilters({
+          filter: 'All',
+          searchQuery: '',
+          mediaType: 'all',
+          sortBy: 'title-asc',
+        }),
+        true
+      );
     });
   });
 });
