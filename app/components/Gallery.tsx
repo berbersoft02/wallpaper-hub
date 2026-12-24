@@ -1,7 +1,8 @@
 "use client";
 
-import { Heart, X, Terminal, Star, Film, Image as ImageIcon, ArrowUpDown, Smartphone } from "lucide-react";
+import { Heart, X, Terminal, Star, Film, Image as ImageIcon, ArrowUpDown, Smartphone, Shuffle, ExternalLink } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { useState, useEffect, useCallback, Suspense, useMemo } from "react";
 import { GlowCard } from "./ui/spotlight-card";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -11,15 +12,20 @@ import { useCyberSound } from "@/lib/hooks/useCyberSound";
 import RecommendationButton from "./RecommendationButton";
 import DownloadModal from "./DownloadModal";
 import { useHome } from "./HomeClient";
+import { getAllCharacters } from "@/lib/utils";
 import {
   buildCharacterCounts,
   buildDownloadHref,
   buildGallerySearchParams,
+  buildWallpaperShareUrl,
   filterAndSearchWallpapers,
+  getCollectionHrefForFilter,
   hasActiveGalleryFilters,
   isDesktopWallpaper,
   isVideoAsset,
   parseGalleryQueryState,
+  pickRandomWallpaper,
+  resolveLightboxIndex,
   transformCharacterCatalog,
   type GalleryQueryPatch,
   type WallpaperItem,
@@ -219,6 +225,19 @@ function GalleryContent() {
     return index !== -1 ? index : null;
   }, [selectedImageId, filteredItems]);
 
+  const selectedWallpaper =
+    selectedImageIndex !== null ? filteredItems[selectedImageIndex] ?? null : null;
+
+  const knownCollectionNames = useMemo(() => {
+    const staticNames = getAllCharacters().map((c) => c.name);
+    return Array.from(new Set([...staticNames, ...characters, ...specialCollections]));
+  }, [characters, specialCollections]);
+
+  const collectionHref = useMemo(
+    () => getCollectionHrefForFilter(filter, knownCollectionNames),
+    [filter, knownCollectionNames]
+  );
+
   const handleFilterChange = useCallback(
     (newFilter: string) => {
       setDisplayCount(12);
@@ -246,6 +265,13 @@ function GalleryContent() {
     playSound('click');
   }, [playSound]);
 
+  const handleSurpriseMe = useCallback(() => {
+    const picked = pickRandomWallpaper(filteredItems, selectedImageId ?? undefined);
+    if (!picked) return;
+    playSound('click');
+    updateGalleryUrl({ image: picked.id }, 'push');
+  }, [filteredItems, selectedImageId, playSound, updateGalleryUrl]);
+
   const handleDownloadClick = useCallback((url: string, title: string) => {
     setPendingDownload({ url, title });
     setIsDownloadModalOpen(true);
@@ -258,8 +284,11 @@ function GalleryContent() {
 
   const handlePrevLightbox = useCallback(() => {
     if (selectedImageIndex === null || filteredItems.length === 0) return;
-    const prevIndex =
-      selectedImageIndex > 0 ? selectedImageIndex - 1 : filteredItems.length - 1;
+    const prevIndex = resolveLightboxIndex(
+      selectedImageIndex,
+      filteredItems.length,
+      'prev'
+    );
     const prevItem = filteredItems[prevIndex];
     if (prevItem) {
       updateGalleryUrl({ image: prevItem.id }, 'replace');
@@ -269,14 +298,41 @@ function GalleryContent() {
 
   const handleNextLightbox = useCallback(() => {
     if (selectedImageIndex === null || filteredItems.length === 0) return;
-    const nextIndex =
-      selectedImageIndex < filteredItems.length - 1 ? selectedImageIndex + 1 : 0;
+    const nextIndex = resolveLightboxIndex(
+      selectedImageIndex,
+      filteredItems.length,
+      'next'
+    );
     const nextItem = filteredItems[nextIndex];
     if (nextItem) {
       updateGalleryUrl({ image: nextItem.id }, 'replace');
       playSound('click');
     }
   }, [selectedImageIndex, filteredItems, updateGalleryUrl, playSound]);
+
+  const handleToggleLightboxFavorite = useCallback(() => {
+    if (!selectedWallpaper) return;
+    toggleFavorite(selectedWallpaper);
+    playSound('click');
+  }, [selectedWallpaper, toggleFavorite, playSound]);
+
+  const handleShareLightbox = useCallback(async () => {
+    if (!selectedWallpaper || typeof window === 'undefined') return false;
+    const shareUrl = buildWallpaperShareUrl(
+      window.location.origin,
+      pathname,
+      searchParams.toString(),
+      selectedWallpaper.id
+    );
+    if (!navigator.clipboard?.writeText) return false;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      playSound('click');
+      return true;
+    } catch {
+      return false;
+    }
+  }, [selectedWallpaper, pathname, searchParams, playSound]);
 
   const triggerDownload = (url: string, title: string) => {
     const { href, filename } = buildDownloadHref(url, title);
@@ -429,7 +485,26 @@ function GalleryContent() {
               ))}
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {collectionHref && (
+                <Link
+                  href={collectionHref}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neon-purple/15 border border-neon-purple/40 text-neon-purple hover:bg-neon-purple hover:text-white font-pixel text-xs transition-all"
+                >
+                  <span>COLLECTION PAGE</span>
+                  <ExternalLink size={12} />
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={handleSurpriseMe}
+                disabled={filteredItems.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-neon-cyan/10 border border-neon-cyan/40 text-neon-cyan hover:bg-neon-cyan hover:text-dark-bg disabled:opacity-40 disabled:pointer-events-none font-pixel text-xs transition-all"
+                title="Open a random wallpaper from the current selection"
+              >
+                <Shuffle size={13} />
+                <span>SURPRISE ME</span>
+              </button>
               {filtersActive && (
                 <button
                   type="button"
@@ -558,7 +633,10 @@ function GalleryContent() {
           onClose={handleCloseLightbox} 
           onPrev={handlePrevLightbox} 
           onNext={handleNextLightbox} 
-          onDownload={handleDownloadClick} 
+          onDownload={handleDownloadClick}
+          isFavorited={selectedWallpaper ? isFavorite(selectedWallpaper.id) : false}
+          onToggleFavorite={handleToggleLightboxFavorite}
+          onShare={handleShareLightbox}
         />
       )}
 
