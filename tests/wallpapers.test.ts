@@ -6,13 +6,17 @@ import {
   buildDownloadHref,
   buildGallerySearchParams,
   buildStaticFallbackCatalog,
+  buildWallpaperShareUrl,
   extractFolderCharacterName,
   filterAndSearchWallpapers,
+  getCollectionHrefForFilter,
   getRelatedCharacters,
   hasActiveGalleryFilters,
   isDesktopWallpaper,
   isVideoAsset,
   parseGalleryQueryState,
+  pickRandomWallpaper,
+  resolveLightboxIndex,
   transformCharacterCatalog,
   type CharacterData,
 } from '../lib/wallpapers';
@@ -437,6 +441,71 @@ describe('lib/wallpapers', () => {
           sortBy: 'title-asc',
         }),
         true
+      );
+    });
+  });
+
+  describe('lightbox & discovery helpers', () => {
+    test('pickRandomWallpaper handles empty, single, and excluded items deterministically', () => {
+      assert.equal(pickRandomWallpaper([]), null);
+
+      const { wallpapers } = transformCharacterCatalog([
+        {
+          name: 'Frieren',
+          category: 'Anime',
+          wallpapers: [
+            'https://res.cloudinary.com/demo/image/upload/f1.jpg',
+            'https://res.cloudinary.com/demo/image/upload/f2.jpg',
+          ],
+        },
+      ]);
+
+      assert.equal(pickRandomWallpaper([wallpapers[0]], wallpapers[0].id)?.id, wallpapers[0].id);
+      assert.equal(
+        pickRandomWallpaper(wallpapers, wallpapers[0].id, () => 0)?.id,
+        wallpapers[1].id
+      );
+      assert.equal(
+        pickRandomWallpaper(wallpapers, undefined, () => 0.99)?.id,
+        wallpapers[1].id
+      );
+    });
+
+    test('resolveLightboxIndex wraps prev and next circularly', () => {
+      assert.equal(resolveLightboxIndex(0, 0, 'next'), -1);
+      assert.equal(resolveLightboxIndex(0, 5, 'prev'), 4);
+      assert.equal(resolveLightboxIndex(2, 5, 'prev'), 1);
+      assert.equal(resolveLightboxIndex(4, 5, 'next'), 0);
+      assert.equal(resolveLightboxIndex(1, 5, 'next'), 2);
+    });
+
+    test('getCollectionHrefForFilter resolves known character routes and ignores aggregates', () => {
+      const known = ['Frieren', 'Alya Kujou ♡', 'Desktop Wallpapers'];
+      assert.equal(getCollectionHrefForFilter('All', known), null);
+      assert.equal(getCollectionHrefForFilter('Favorites', known), null);
+      assert.equal(getCollectionHrefForFilter('Mobile Wallpapers', known), null);
+      assert.equal(getCollectionHrefForFilter('Unknown', known), null);
+      assert.equal(getCollectionHrefForFilter('Frieren', known), '/wallpapers/frieren');
+      assert.equal(
+        getCollectionHrefForFilter('Desktop Wallpapers', known),
+        '/wallpapers/desktop-wallpapers'
+      );
+      assert.equal(
+        getCollectionHrefForFilter('Alya Kujou ♡', known),
+        '/wallpapers/alya-kujou-'
+      );
+    });
+
+    test('buildWallpaperShareUrl preserves active filters while setting image param', () => {
+      const url = buildWallpaperShareUrl(
+        'https://saidahriken.site/',
+        '/',
+        'filter=Frieren&sort=title-asc',
+        'Frieren-0'
+      );
+      assert.equal(
+        url,
+        'https://saidahriken.site/?filter=Frieren&sort=title-asc&image=Frieren-0'
       );
     });
   });

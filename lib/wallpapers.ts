@@ -539,3 +539,92 @@ export function hasActiveGalleryFilters(
     state.sortBy !== 'latest'
   );
 }
+
+/**
+ * Picks a random wallpaper from the candidate list, avoiding `excludeId` when
+ * more than one item is available.
+ */
+export function pickRandomWallpaper(
+  items: WallpaperItem[],
+  excludeId?: string,
+  randomFn: () => number = Math.random
+): WallpaperItem | null {
+  if (items.length === 0) return null;
+  if (items.length === 1) return items[0];
+
+  const pool =
+    excludeId !== undefined
+      ? items.filter((item) => item.id !== excludeId)
+      : items;
+  const candidates = pool.length > 0 ? pool : items;
+  const clamped = Math.max(0, Math.min(0.999999, randomFn()));
+  const index = Math.min(
+    candidates.length - 1,
+    Math.floor(clamped * candidates.length)
+  );
+  return candidates[index] ?? null;
+}
+
+/**
+ * Computes the next or previous circular index for Lightbox navigation.
+ */
+export function resolveLightboxIndex(
+  currentIndex: number,
+  total: number,
+  direction: 'prev' | 'next'
+): number {
+  if (total <= 0) return -1;
+  if (direction === 'prev') {
+    return currentIndex > 0 ? currentIndex - 1 : total - 1;
+  }
+  return currentIndex < total - 1 ? currentIndex + 1 : 0;
+}
+
+const AGGREGATE_GALLERY_FILTERS = new Set([
+  'All',
+  'Favorites',
+  'Mobile Wallpapers',
+]);
+
+/**
+ * Resolves a dedicated `/wallpapers/<slug>` collection route for an active
+ * Gallery character or special collection filter, or returns `null` for
+ * aggregate filters and unknown collections.
+ */
+export function getCollectionHrefForFilter(
+  filter: string,
+  knownCharacterNames: readonly string[]
+): string | null {
+  const trimmed = filter.trim();
+  if (!trimmed || AGGREGATE_GALLERY_FILTERS.has(trimmed)) {
+    return null;
+  }
+
+  const targetSlug = slugify(trimmed);
+  if (!targetSlug) return null;
+
+  const matched = knownCharacterNames.find(
+    (name) => name === trimmed || slugify(name) === targetSlug
+  );
+  if (!matched) return null;
+
+  return `/wallpapers/${slugify(matched)}`;
+}
+
+/**
+ * Builds a shareable absolute or relative URL pointing to a specific wallpaper
+ * in the Lightbox while preserving active filter/search query parameters.
+ */
+export function buildWallpaperShareUrl(
+  origin: string,
+  pathname: string,
+  search: string,
+  imageId: string
+): string {
+  const params = buildGallerySearchParams(new URLSearchParams(search), {
+    image: imageId,
+  });
+  const query = params.toString();
+  const base = `${origin.replace(/\/$/, '')}${pathname}`;
+  return query ? `${base}?${query}` : base;
+}

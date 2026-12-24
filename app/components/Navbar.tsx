@@ -176,21 +176,24 @@ export default function Navbar() {
                 </GlowCard>
                 <GlowCard glowColor="purple" customSize={true} className="p-1 rounded-lg mt-1">
                   <Link
-                    href="/icons/profile-pictures"
-                    onClick={() => handleSoonClick('Profile Pictures')}
+                    href="/icons"
+                    onClick={() => setShowIconsDropdown(false)}
                     className="block px-4 py-2 text-md text-white hover:text-neon-purple hover:bg-black/20 rounded-lg transition-colors"
                   >
                     Profile Pictures
                   </Link>
                 </GlowCard>
                 <GlowCard glowColor="purple" customSize={true} className="p-1 rounded-lg mt-1">
-                  <Link
-                    href="/icons/pack-icons"
-                    onClick={() => handleSoonClick('Pack Icons')}
-                    className="block px-4 py-2 text-md text-white hover:text-neon-purple hover:bg-black/20 rounded-lg transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowIconsDropdown(false);
+                      handleSoonClick('Pack Icons');
+                    }}
+                    className="w-full text-left block px-4 py-2 text-md text-white hover:text-neon-purple hover:bg-black/20 rounded-lg transition-colors"
                   >
                     Pack Icons
-                  </Link>
+                  </button>
                 </GlowCard>
               </div>
             )}

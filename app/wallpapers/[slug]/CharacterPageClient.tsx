@@ -18,6 +18,7 @@ import {
   buildDownloadHref,
   getRelatedCharacters,
   isVideoAsset,
+  resolveLightboxIndex,
   type WallpaperItem,
 } from '@/lib/wallpapers';
 
@@ -67,12 +68,46 @@ export default function CharacterPageClient({ character, slug }: Props) {
   const wpTitles = useMemo(() => character.wallpapers.map((_, i) => `${name} - 4K Edit #${i + 1}`), [character.wallpapers, name]);
 
   const handlePrev = useCallback(() => {
-    setSelectedIndex(prev => prev! > 0 ? prev! - 1 : character.wallpapers.length - 1);
+    setSelectedIndex((prev) =>
+      prev === null ? null : resolveLightboxIndex(prev, character.wallpapers.length, 'prev')
+    );
   }, [character.wallpapers.length]);
 
   const handleNext = useCallback(() => {
-    setSelectedIndex(prev => prev! < character.wallpapers.length - 1 ? prev! + 1 : 0);
+    setSelectedIndex((prev) =>
+      prev === null ? null : resolveLightboxIndex(prev, character.wallpapers.length, 'next')
+    );
   }, [character.wallpapers.length]);
+
+  const selectedWallpaperId =
+    selectedIndex !== null ? `${character.name}-${selectedIndex}` : null;
+
+  const handleToggleLightboxFavorite = useCallback(() => {
+    if (selectedIndex === null) return;
+    const url = character.wallpapers[selectedIndex];
+    if (!url) return;
+    toggleFavorite({
+      id: `${character.name}-${selectedIndex}`,
+      url,
+      character: character.name,
+      title: wpTitles[selectedIndex],
+      category: character.category || 'Anime',
+      tags: character.tags || [],
+    });
+  }, [selectedIndex, character, wpTitles, toggleFavorite]);
+
+  const handleShareLightbox = useCallback(async () => {
+    if (selectedIndex === null || typeof window === 'undefined') return false;
+    if (!navigator.clipboard?.writeText) return false;
+    try {
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/wallpapers/${slug}#wp-${selectedIndex}`
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }, [selectedIndex, slug]);
 
   return (
     <div className="min-h-screen bg-dark-bg text-white">
@@ -131,7 +166,7 @@ export default function CharacterPageClient({ character, slug }: Props) {
                 onClick={() => setSelectedIndex(index)}
                 className="group relative bg-card-bg/40 border-gray-800 hover:border-neon-cyan/50 transition-all duration-500 rounded-lg overflow-hidden cursor-pointer"
               >
-                <div className="aspect-[9/16] relative overflow-hidden rounded-t-lg">
+                <div id={`wp-${index}`} className="aspect-[9/16] relative overflow-hidden rounded-t-lg">
                   {isVideoAsset(url) ? (
                     <video
                       src={url}
@@ -307,6 +342,9 @@ export default function CharacterPageClient({ character, slug }: Props) {
           onPrev={handlePrev}
           onNext={handleNext}
           onDownload={handleDownloadClick}
+          isFavorited={selectedWallpaperId ? isFavorite(selectedWallpaperId) : false}
+          onToggleFavorite={handleToggleLightboxFavorite}
+          onShare={handleShareLightbox}
         />
       )}
 
